@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no">
+<title>Не реплай мне, шизоид</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{width:100%;height:100%;overflow:hidden;background:#08070c;font-family:system-ui,sans-serif;color:#fff;user-select:none}
+canvas{display:block}
+#hud{position:fixed;inset:0;pointer-events:none;z-index:10}
+.panel{position:absolute;padding:8px 14px;background:rgba(15,12,22,.78);border:1px solid rgba(255,60,60,.35);border-radius:12px;backdrop-filter:blur(6px);font-size:14px;line-height:1.4}
+#score{top:14px;left:14px}
+#danger{top:14px;right:14px;text-align:right;border-color:rgba(255,180,50,.4)}
+#danger b{color:#ff8a3b}
+#toast{position:absolute;bottom:120px;left:50%;transform:translateX(-50%) translateY(30px);max-width:88vw;padding:12px 20px;background:rgba(20,10,14,.92);border-left:4px solid #ff3b3b;border-radius:10px;font-style:italic;opacity:0;transition:.35s;text-align:center;font-size:14px}
+#toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+.overlay{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;background:radial-gradient(circle at 50% 30%,rgba(60,8,16,.65),rgba(6,5,9,.95))}
+.overlay.hidden{display:none}
+.overlay h1{font-size:clamp(22px,5vw,36px);max-width:90vw;line-height:1.2;text-shadow:0 0 24px rgba(255,60,60,.5)}
+.overlay .sub{margin-top:14px;opacity:.75;font-size:15px;max-width:420px}
+.overlay .rule{margin-top:18px;font-size:14px;opacity:.65;max-width:380px}
+.btn{margin-top:26px;pointer-events:auto;cursor:pointer;border:none;padding:16px 44px;font-size:20px;font-weight:800;color:#1a0608;background:linear-gradient(180deg,#ffd24a,#ff8a3b);border-radius:50px;box-shadow:0 8px 28px rgba(255,100,40,.35)}
+#final{font-size:18px;margin:16px 0;opacity:.9}
+#stick{position:fixed;bottom:26px;left:26px;width:130px;height:130px;border-radius:50%;background:rgba(255,255,255,.05);border:2px solid rgba(255,80,80,.3);z-index:20;display:none;touch-action:none}
+#stick i{position:absolute;top:50%;left:50%;width:54px;height:54px;margin:-27px 0 0 -27px;border-radius:50%;background:radial-gradient(circle at 40% 35%,#ff8a3b,#ff3b3b);transition:transform .05s}
+@media(pointer:coarse){#stick{display:block}}
+#credit{position:fixed;bottom:8px;right:10px;font-size:10px;opacity:.35;z-index:5;pointer-events:none}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="hud">
+  <div id="score" class="panel">Донаты: <b id="pts">0</b> · Рекорд: <b id="best">0</b></div>
+  <div id="danger" class="panel">Фейков: <b id="fakes">1</b> 🎭</div>
+  <div id="toast"></div>
+</div>
+<div id="stick"><i id="stickNub"></i></div>
+<div id="startScreen" class="overlay">
+  <h1>Не реплай мне, шизоид</h1>
+  <p class="sub">мили маленьки домик · @LadaMalovaChat</p>
+  <p class="rule">Собирай 🙏 донаты и сердечки Лады. Убегай от бана и размножающихся фейков. Чем больше донатов — тем больше врагов.</p>
+  <button id="startBtn" class="btn">В ДОМИК</button>
+</div>
+<div id="overScreen" class="overlay hidden">
+  <h1 id="failTitle">Лимиты Antigravity (429). Подожди немного.</h1>
+  <div id="final"></div>
+  <button id="retryBtn" class="btn">997 ФЕЙКОВ — ЕЩЁ РАЗ</button>
+</div>
+<div id="credit">10 000 сообщений · мили маленьки домик</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const QUOTES=[
+  "ЛАДА СОБИРАЕТ ДОНАТЫ НА ПОЕЗДКУ В ТУЛУ АААААА",
+  "Ничего, у меня осталось 997 фейков с различными ролями. Я ебанутый.",
+  "ПОТРАЧЕНО",
+  "Меня только тут любят",
+  "Топ донатерам селфи с сигной на могилке",
+  "У вас нет доступа к этой функции.",
+  "Ну это бан",
+  "Пиздец",
+  "База",
+  "Пидоры, помогите!",
+  "Лада написала \"Да\" и удалила сообщение.",
+  "Да все уже, забанила.",
+  "Хочу троллить",
+  "Я буду гореть в аду но орнула в голосину",
+  "Вы не понимаете, это просто маленькая мили ранка"
+];
+const FAIL_LINES=[
+  "Не реплай мне, шизоид.",
+  "Лимиты Antigravity (429). Подожди немного.",
+  "У вас нет доступа к этой функции."
+];
+const rnd=a=>a[Math.floor(Math.random()*a.length)];
+
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x08070c);
+scene.fog=new THREE.Fog(0x08070c,35,110);
+const camera=new THREE.PerspectiveCamera(58,innerWidth/innerHeight,0.1,300);
+camera.position.set(0,38,28);
+camera.lookAt(0,0,0);
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth,innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.shadowMap.enabled=true;
+document.getElementById('app').appendChild(renderer.domElement);
+
+scene.add(new THREE.AmbientLight(0x3a2848,0.85));
+const key=new THREE.DirectionalLight(0xffd9b3,1.15);
+key.position.set(18,42,12);key.castShadow=true;
+key.shadow.mapSize.set(1024,1024);
+scene.add(key);
+const rim=new THREE.PointLight(0xff3355,0.7,80);
+rim.position.set(-20,8,-15);scene.add(rim);
+
+// grid floor
+const floorG=new THREE.PlaneGeometry(90,90,18,18);
+const floorM=new THREE.MeshStandardMaterial({color:0x120a14,metalness:.3,roughness:.8,wireframe:false});
+const floor=new THREE.Mesh(floorG,floorM);
+floor.rotation.x=-Math.PI/2;floor.receiveShadow=true;scene.add(floor);
+const gridH=new THREE.GridHelper(88,22,0xff3344,0x2a1520);
+gridH.position.y=0.02;scene.add(gridH);
+
+function capsule(r,h,mat){
+  const g=new THREE.Group();
+  const c=new THREE.Mesh(new THREE.CylinderGeometry(r,r,h,14),mat);
+  c.castShadow=true;g.add(c);
+  const a=new THREE.Mesh(new THREE.SphereGeometry(r,14,10),mat);
+  a.position.y=h/2;a.castShadow=true;g.add(a);
+  const b=new THREE.Mesh(new THREE.SphereGeometry(r,14,10),mat);
+  b.position.y=-h/2;b.castShadow=true;g.add(b);
+  return g;
+}
+
+// player = мили маленьки домик
+const player=new THREE.Group();
+const houseBody=new THREE.Mesh(new THREE.BoxGeometry(2.2,1.6,2.2),new THREE.MeshStandardMaterial({color:0xff6688,emissive:0x330811,metalness:.2,roughness:.6}));
+houseBody.position.y=0.8;houseBody.castShadow=true;player.add(houseBody);
+const roof=new THREE.Mesh(new THREE.ConeGeometry(1.8,1.4,4),new THREE.MeshStandardMaterial({color:0xff2244,emissive:0x440008,metalness:.3,roughness:.5}));
+roof.position.y=2.1;roof.rotation.y=Math.PI/4;roof.castShadow=true;player.add(roof);
+const door=new THREE.Mesh(new THREE.BoxGeometry(0.6,0.9,0.1),new THREE.MeshStandardMaterial({color:0xffd24a,emissive:0x332200}));
+door.position.set(0,0.55,1.12);player.add(door);
+scene.add(player);
+
+// chaser = ban hammer (Darth Wookoslaw energy)
+const chaser=new THREE.Group();
+const handle=new THREE.Mesh(new THREE.CylinderGeometry(0.25,0.3,3.5,10),new THREE.MeshStandardMaterial({color:0x553322,metalness:.4}));
+handle.rotation.z=Math.PI/2;handle.position.x=-1.2;chaser.add(handle);
+const hammerHead=new THREE.Mesh(new THREE.BoxGeometry(1.8,1.2,1.4),new THREE.MeshStandardMaterial({color:0xff2222,emissive:0x550000,metalness:.5,roughness:.4}));
+hammerHead.position.set(0.6,0,0);hammerHead.castShadow=true;chaser.add(hammerHead);
+const banLabel=new THREE.Mesh(new THREE.BoxGeometry(1.4,0.35,0.1),new THREE.MeshStandardMaterial({color:0xffd24a,emissive:0x443300}));
+banLabel.position.set(0.6,0.5,0.75);chaser.add(banLabel);
+scene.add(chaser);
+
+let state='menu',score=0,best=+(localStorage.getItem('ladamalova-best')||0);
+document.getElementById('best').textContent=best;
+
+const collectibles=[];
+const fakes=[];
+const ARENA=38;
+
+function randPos(){
+  return new THREE.Vector3((Math.random()-.5)*ARENA*1.6,0.8,(Math.random()-.5)*ARENA*1.6);
+}
+
+function makeDonat(){
+  const g=new THREE.Group();
+  const coin=new THREE.Mesh(new THREE.TorusGeometry(0.7,0.22,10,20),new THREE.MeshStandardMaterial({color:0xffd24a,emissive:0x443300,metalness:.8,roughness:.2}));
+  coin.rotation.x=Math.PI/2;coin.castShadow=true;g.add(coin);
+  const pray=new THREE.Mesh(new THREE.SphereGeometry(0.35,8,8),new THREE.MeshStandardMaterial({color:0xffaa44,emissive:0x331100}));
+  pray.position.y=1.1;g.add(pray);
+  g.userData.type='donat';
+  g.position.copy(randPos());
+  scene.add(g);
+  collectibles.push(g);
+}
+
+function makeLadaHeart(){
+  const g=new THREE.Group();
+  const core=new THREE.Mesh(new THREE.SphereGeometry(0.65,12,12),new THREE.MeshStandardMaterial({color:0xff4488,emissive:0x440022,metalness:.3}));
+  core.castShadow=true;g.add(core);
+  const ring=new THREE.Mesh(new THREE.TorusGeometry(0.9,0.08,8,16),new THREE.MeshStandardMaterial({color:0xffffff,emissive:0x222222}));
+  ring.rotation.x=Math.PI/2;g.add(ring);
+  g.userData.type='lada';
+  g.position.copy(randPos());
+  scene.add(g);
+  collectibles.push(g);
+}
+
+function makeFake(){
+  const mat=new THREE.MeshStandardMaterial({color:0x888899,emissive:0x111122,metalness:.5,roughness:.5,transparent:true,opacity:.85});
+  const body=capsule(0.55,1.2,mat);
+  const mask=new THREE.Mesh(new THREE.BoxGeometry(0.9,0.5,0.15),new THREE.MeshStandardMaterial({color:0x3344aa,emissive:0x000033}));
+  mask.position.set(0,0.5,0.45);body.add(mask);
+  body.userData.vel=new THREE.Vector3((Math.random()-.5)*8,(Math.random()-.5)*8).normalize().multiplyScalar(4+Math.random()*3);
+  body.position.copy(randPos());
+  body.position.y=0.9;
+  scene.add(body);
+  fakes.push(body);
+}
+
+function spawnWave(){
+  while(collectibles.length<6) makeDonat();
+  if(collectibles.length<8&&Math.random()>.4) makeLadaHeart();
+}
+
+const $=id=>document.getElementById(id);
+let toastT;
+function showToast(t){
+  const e=$('toast');e.textContent='«'+t+'»';e.classList.add('show');
+  clearTimeout(toastT);toastT=setTimeout(()=>e.classList.remove('show'),2600);
+}
+
+function resetGame(){
+  score=0;$('pts').textContent=0;
+  player.position.set(0,0,0);
+  chaser.position.set(ARENA*.7,0,ARENA*.7);
+  chaserSpeed=5;
+  collectibles.forEach(c=>scene.remove(c));collectibles.length=0;
+  fakes.forEach(f=>scene.remove(f));fakes.length=0;
+  makeFake();updateFakesHUD();
+  spawnWave();
+}
+
+function updateFakesHUD(){$('fakes').textContent=fakes.length;}
+
+function start(){
+  resetGame();
+  $('startScreen').classList.add('hidden');
+  $('overScreen').classList.add('hidden');
+  state='play';
+  showToast(rnd(QUOTES));
+}
+
+function over(){
+  state='over';
+  if(score>best){best=score;localStorage.setItem('ladamalova-best',best);$('best').textContent=best;}
+  $('failTitle').textContent=rnd(FAIL_LINES);
+  $('final').textContent='Донатов собрано: '+score+' · Фейков на арене: '+fakes.length;
+  $('overScreen').classList.remove('hidden');
+}
+
+$('startBtn').onclick=start;
+$('retryBtn').onclick=start;
+
+// input
+const keys={};
+addEventListener('keydown',e=>{keys[e.code]=true;if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code))e.preventDefault();});
+addEventListener('keyup',e=>{keys[e.code]=false;});
+let stick={active:false,dx:0,dy:0};
+const stickEl=$('stick'),nub=$('stickNub');
+function stickPos(e){
+  const r=stickEl.getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2;
+  const t=e.touches?e.touches[0]:e;
+  let dx=t.clientX-cx,dy=t.clientY-cy;
+  const m=Math.hypot(dx,dy),max=48;
+  if(m>max){dx*=max/m;dy*=max/m;}
+  nub.style.transform='translate('+dx+'px,'+dy+'px)';
+  stick.dx=dx/max;stick.dy=dy/max;
+}
+stickEl.addEventListener('touchstart',e=>{stick.active=true;stickPos(e);e.preventDefault();},{passive:false});
+stickEl.addEventListener('touchmove',e=>{if(stick.active)stickPos(e);e.preventDefault();},{passive:false});
+stickEl.addEventListener('touchend',()=>{stick.active=false;stick.dx=stick.dy=0;nub.style.transform='';});
+
+let chaserSpeed=5;
+const clock=new THREE.Clock();
+
+function dist2D(a,b){
+  const dx=a.x-b.x,dz=a.z-b.z;return Math.sqrt(dx*dx+dz*dz);
+}
+
+function loop(){
+  requestAnimationFrame(loop);
+  const dt=Math.min(clock.getDelta(),0.05);
+  if(state==='play'){
+    let mx=0,mz=0;
+    if(keys.KeyW||keys.ArrowUp)mz-=1;
+    if(keys.KeyS||keys.ArrowDown)mz+=1;
+    if(keys.KeyA||keys.ArrowLeft)mx-=1;
+    if(keys.KeyD||keys.ArrowRight)mx+=1;
+    if(stick.active){mx+=stick.dx;mz+=stick.dy;}
+    const len=Math.hypot(mx,mz)||1;
+    const spd=14;
+    player.position.x+=mx/len*spd*dt;
+    player.position.z+=mz/len*spd*dt;
+    player.position.x=Math.max(-ARENA,Math.min(ARENA,player.position.x));
+    player.position.z=Math.max(-ARENA,Math.min(ARENA,player.position.z));
+    player.rotation.y=Math.atan2(mx,mz);
+
+    // chaser follows player, speeds up with score
+    chaserSpeed=5+score*0.12;
+    const dir=new THREE.Vector3().subVectors(player.position,chaser.position);
+    dir.y=0;
+    if(dir.length()>0.1){
+      dir.normalize();
+      chaser.position.addScaledVector(dir,chaserSpeed*dt);
+      chaser.lookAt(player.position.x,0,player.position.z);
+    }
+
+    // fakes wander
+    fakes.forEach(f=>{
+      f.position.addScaledVector(f.userData.vel,dt);
+      if(Math.abs(f.position.x)>ARENA){f.userData.vel.x*=-1;f.position.x=Math.max(-ARENA,Math.min(ARENA,f.position.x));}
+      if(Math.abs(f.position.z)>ARENA){f.userData.vel.z*=-1;f.position.z=Math.max(-ARENA,Math.min(ARENA,f.position.z));}
+      f.rotation.y+=dt*2;
+    });
+
+    // collectibles spin
+    collectibles.forEach((c,i)=>{
+      c.rotation.y+=dt*2.5;
+      c.position.y=0.8+Math.sin(clock.elapsedTime*2+i)*0.15;
+      if(dist2D(player.position,c.position)<2.2){
+        const bonus=c.userData.type==='lada'?3:1;
+        score+=bonus;
+        $('pts').textContent=score;
+        scene.remove(c);
+        collectibles.splice(i,1);
+        showToast(rnd(QUOTES));
+        if(score%5===0&&fakes.length<12) makeFake();
+        if(score%8===0) chaserSpeed+=1.5;
+        updateFakesHUD();
+        spawnWave();
+      }
+    });
+
+    // collisions
+    if(dist2D(player.position,chaser.position)<2.4) over();
+    fakes.forEach(f=>{if(dist2D(player.position,f.position)<1.8) over();});
+
+    if(collectibles.length<4) spawnWave();
+  }
+  renderer.render(scene,camera);
+}
+loop();
+
+addEventListener('resize',()=>{
+  camera.aspect=innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth,innerHeight);
+});
+</script>
+</body>
+</html>
